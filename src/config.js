@@ -81,8 +81,6 @@ export const workLane=k=>k%2?2:0,openLane=k=>[2,1,2,0][k%4];
 export function nextIndex(f,s){let k=0;while(f(k)<s&&k<999)k++;return k}
 export function closedLane(s,before=0){const k=nextIndex(workS,s-WORK_LEN),a=workS(k);return s>a-before&&s<a+WORK_LEN?workLane(k):-1}
 export function leftLimit(s){const d=s-pumpS(nextIndex(pumpS,s-90));if(d<-80||d>75)return -RAIL;return -RAIL-11*Math.min(1,(d+80)/30,(75-d)/30)}
-export function puddle(i){return{s:i*29+hash(i)*20,x:-11+hash(i+7)*10,rx:.8+hash(i+3),rz:2+hash(i+5)*4}}
-export function inPuddle(s,x){const i=Math.floor(s/29);for(let k=i-1;k<=i+1;k++){const p=puddle(k),a=(s-p.s)/p.rz,b=(x-p.x)/p.rx;if(a*a+b*b<1)return true}return false}
 export const inTunnel=s=>{if(!world.biome.tunnel)return false;const k=Math.floor((s-1250)/3000);return k>=0&&s-tunnelS(k)<TUNNEL_LEN};
 let rKey='',rVal=[];
 export function rumbles(s){const a=tollS(nextIndex(tollS,s-10))-70,b=pumpS(nextIndex(pumpS,s-10))-105,key=a+','+b;if(key!==rKey){rKey=key;rVal=[a,a+5,a+10,b,b+5,b+10]}return rVal}

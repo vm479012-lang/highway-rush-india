@@ -13,6 +13,7 @@ export class HUD{
   <div id="toast" class="glass"></div><div id="fps" class="glass">Frame rate is low.<br>${btn('gfx','medium','Use Medium')} ${btn('gfx','low','Use Low')} ${btn('fpsno','','Keep')}</div>
   <div id="touch">${[['tL','◀'],['tR','▶'],['tGas','GAS'],['tBrk','BRAKE'],['tNos','NOS'],['tHb','DRIFT'],['tHorn','HORN'],['tCam','CAM'],['tWip','WIPE']].map(([i,l])=>`<button id="${i}">${l}</button>`).join('')}</div></div><div id="over"></div>`;
   this.el={};root.querySelectorAll('[id]').forEach(e=>this.el[e.id]=e);
+
   root.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b){b.blur();game.action(b.dataset.a,b.dataset.v)}});
   root.addEventListener('input',e=>{const t=e.target;if(t.dataset.vol){game.save.vol[t.dataset.vol]=+t.value;game.audio.setVolumes();game.persist()}if(t.dataset.name!==undefined){game.save.name=t.value.slice(0,16);game.persist()}});
   for(const [id,key] of [['tL','left'],['tR','right'],['tGas','gas'],['tBrk','brake'],['tNos','nitro'],['tHb','hand']]){const e=this.el[id],set=v=>ev=>{ev.preventDefault();game.touch[key]=v};e.addEventListener('pointerdown',set(true));for(const n of ['pointerup','pointercancel','pointerleave'])e.addEventListener(n,set(false))}
@@ -61,11 +62,15 @@ export class HUD{
   e.obj.innerHTML=g.save.missions.map(m=>`${m.done?'✓':'◇'} ${MISSIONS[m.id][1]} <b>${Math.floor(Math.min(m.have,MISSIONS[m.id][2]))}/${MISSIONS[m.id][2]}</b>`).join('<br>');
   const d=f=>Math.round(f(nextIndex(f,p.s))-p.s);
   e.strip.textContent=`TOLL ${d(tollS)} m · PUMP ${d(pumpS)} m · CAM ${d(camS)} m${world.biome.tunnel?' · '+(inTunnel(p.s)?'IN TUNNEL':'TUNNEL '+d(tunnelS)+' m'):''}`;
-  e.fuel.style.width=p.fuel+'%';e.nitro.style.width=p.nitro+'%';e.info.textContent=`damage ${Math.min(100,Math.round(p.damage))}% · ${CAM_NAMES[g.rig.mode]}${p.abs?' · ABS':''}${g.wiperOn?' · WIPERS':''}`;
+  e.fuel.style.width=p.fuel+'%';e.nitro.style.width=p.nitro+'%';
+  /* no damage readout — graphics backend badge instead */
+  const gpu=g.renderer&&g.renderer.backend&&g.renderer.backend.isWebGPUBackend!==undefined?(g.renderer.backend.isWebGPUBackend?'WebGPU':'WebGL'):'';
+  e.info.textContent=`${gpu} · ${CAM_NAMES[g.rig.mode]}${p.abs?' · ABS':''}${g.wiperOn?' · WIPERS':''}`;
   e.wip.className=g.wiperOn?'on':'';e.stars.textContent='★'.repeat(Math.ceil(p.heat));
   const x=e.speedo.getContext('2d');x.clearRect(0,0,180,180);x.lineWidth=9;const arc=(f,col)=>{x.strokeStyle=col;x.beginPath();x.arc(90,90,78,2.36,2.36+4.71*f);x.stroke()};
   arc(1,'#ffffff22');arc(p.rpm/c.red,p.rpm>c.red*.86?'#ff4040':'#ff9d2e');x.fillStyle='#fff';x.textAlign='center';x.font='bold 46px sans-serif';x.fillText(Math.round(Math.abs(p.vx)*3.6),90,95);x.font='13px sans-serif';x.fillText('km/h',90,115);x.font='bold 26px sans-serif';x.fillText(p.gear<0?'R':Math.abs(p.vx)<.3?'N':p.gear,90,155);
   const m=e.map.getContext('2d'),Y=s=>115-(s-p.s)*.75,X=v=>60+v*4;m.clearRect(0,0,120,150);m.fillStyle='#fff2';for(const v of [-11,-7.5,-4,0,4,7.5,11])m.fillRect(X(v),0,1,150);
   const dot=(v,s,col,w,h)=>{m.fillStyle=col;m.fillRect(X(v)-w/2,Y(s)-h/2,w,h)};dot(-6,tollS(nextIndex(tollS,p.s-20)),'#ffb000',46,3);dot(-13,pumpS(nextIndex(pumpS,p.s-20)),'#3f8',8,8);
-  for(const a of g.traffic.list)if(a.active)dot(a.x,a.s,a.type==='police'?(g.time*5%2<1?'#f33':'#38f'):a.onc?'#777':'#ddd',5,a.len);dot(p.x,p.s,'#ff9d2e',6,9)}
-}
+  for(const a of g.traffic.list)if(a.active)dot(a.x,a.s,a.type==='police'?(g.time*5%2<1?'#f33':'#38f'):a.onc?'#777':'#ddd',5,a.len);dot(p.x,p.s,'#ff9d2e',6,9);
+  e.lines.style.opacity=Math.min(.55,(g.rig.lineI||0)*.55)}
+ }

@@ -4,11 +4,11 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {CARS,STYLES,PAINTS,RIMS,TINTS} from './config.js';
 import {signTexture} from './textures.js';
 let T,M;
-const std=(color,roughness=.6,metalness=0,o={})=>new THREE.MeshStandardMaterial({color,roughness,metalness,...o});
-const glow=(c,i=2)=>new THREE.MeshStandardMaterial({color:0x111111,emissive:c,emissiveIntensity:i});
+const std=(color,roughness=.6,metalness=0,o={})=>new THREE.MeshStandardNodeMaterial({color,roughness,metalness,...o});
+const glow=(c,i=2)=>new THREE.MeshStandardNodeMaterial({color:0x111111,emissive:c,emissiveIntensity:i});
 export function initVehicleMaterials(t){T=t;M={
  tyre:std(0x0b0b0c,.85,0,{normalMap:t.tread}),black:std(0x0a0b0d,.55,.2),carbon:std(0x17181b,.3,.6,{normalMap:t.flake}),alu:std(0xc0c4ca,.22,1),grille:std(0xffffff,.5,.5,{map:t.mesh}),
- glass:new THREE.MeshPhysicalMaterial({color:0x0a1118,roughness:.03,metalness:.5,transparent:true,opacity:.66,clearcoat:1,side:THREE.DoubleSide,depthWrite:false}),
+ glass:new THREE.MeshPhysicalNodeMaterial({color:0x0a1118,roughness:.03,metalness:.5,transparent:true,opacity:.66,clearcoat:1,side:THREE.DoubleSide,depthWrite:false}),
  red:glow(0xff0a10,1.6),amber:glow(0xff9500,2.5),lamp:glow(0xfff2d8,2.5),blue:glow(0x1466ff,3),caliper:std(0xc4161c,.4,.4),
  busRed:std(0xa8191d,.45,.3),cream:std(0xe9dfc0,.5),white:std(0xdadcdc,.35,.4),navy:std(0x121a2c,.35,.5),
  tarp:std(0x8a7a52,.85,0,{map:t.tarp.map,normalMap:t.tarp.normal}),art:std(0xffffff,.6,0,{map:t.art}),cab:std(0xd0701a,.45,.3),cloth:std(0x233044,.9),
@@ -46,7 +46,7 @@ export function createPlayerCar(index,cfg,detail){
  const cab=[[cowl,hw*.84,hood],[rf,hw*.76,roof],[rr,hw*.75,roof],[ce,hw*.78,belt]];
  const color=cfg.paint<0?car.color:PAINTS[cfg.paint][1];
  const matte=car.style==='offroad'&&cfg.paint<0;
- const paint=new THREE.MeshPhysicalMaterial({color,metalness:matte?.35:.72,roughness:matte?.65:.3,clearcoat:matte?0:1,clearcoatRoughness:.07,normalMap:T.flake,normalScale:new THREE.Vector2(.06,.06)});
+ const paint=new THREE.MeshPhysicalNodeMaterial({color,metalness:matte?.35:.72,roughness:matte?.65:.3,clearcoat:matte?0:1,clearcoatRoughness:.07,normalMap:T.flake,normalScale:new THREE.Vector2(.06,.06)});
  const rimIdx=cfg.rim<0?(car.rim??0):cfg.rim,rim=std(RIMS[rimIdx][1],rimIdx===1?.65:.25,.95);
  const brake=glow(0xff0610,.5),reverse=glow(0xffffff,0),head=glow(TINTS[cfg.tint][1],3),disc=std(0x777b80,.4,.8,{emissive:0xff4a00,emissiveIntensity:0}),indL=glow(0xff9500,0),indR=glow(0xff9500,0);
  const yb=z=>{let y=base;for(const a of [axF,axR]){const d=Math.abs(z-a),R=r*1.22;if(d<R)y=Math.max(y,r+Math.sqrt(R*R-d*d))}return y};
@@ -83,7 +83,7 @@ export function createPlayerCar(index,cfg,detail){
  if(cfg.spoiler){const fast=rr>1.1,sz=fast?rr+.12:back-.22,deck=fast?roof:sample(body,back-.22)[1],h=has('swan')||has('big')?.32:has('wing')?.22:.045;
   box(ext,hw*(h>.1?1.75:1.45),.035,h>.1?.32:.18,M.carbon,0,deck+h,sz,.012,-.07);
   if(h>.1)for(const x of [-.55,.55]){box(ext,.045,h,.13,M.carbon,x,deck+h/2,sz-.04);box(ext,.03,.16,.36,M.carbon,x*1.57,deck+h-.02,sz)}}
- const plate=new THREE.MeshBasicMaterial({map:signTexture([`${cfg.prefix} 00 HR 0001`],'#e8e8e8',256,64,'#111')});
+ const plate=new THREE.MeshBasicNodeMaterial({map:signTexture([`${cfg.prefix} 00 HR 0001`],'#e8e8e8',256,64,'#111')});
  for(const [z,ry] of [[back+.045,0],[front-.04,Math.PI]]){const m=mesh(ext,new THREE.PlaneGeometry(.52,.13),plate,0,base+.28,z,0,ry);m.userData.keep=true}
  const lift=roof-1.46;
  if(detail){box(ext,hw*1.3,.1,.28,M.black,0,.86+lift,cowl+.4,.04);mesh(ext,new THREE.TorusGeometry(.16,.024,8,24),M.black,.38,.92+lift,cowl+.65,-.35);for(const x of [-.38,.38])box(ext,.46,.55,.15,M.black,x,.82+lift,.5,.07,-.18)}
@@ -94,7 +94,7 @@ export function createPlayerCar(index,cfg,detail){
  for(const z of [axF,axR])for(const s of [-1,1]){const pivot=new THREE.Group(),wide=car.style==='offroad'?.38:z>0&&car.price>13000?.34:.27,spin=wheel(r,wide,rim,car.rim===2?16:has('chrome')?20:10);
   pivot.position.set(s*(hw-.16),r,z);pivot.add(spin);mesh(pivot,new THREE.CylinderGeometry(r*.5,r*.5,.04,24),disc,s*.02,0,0,0,0,Math.PI/2);box(pivot,.09,.13,.2,M.caliper,s*.04,r*.3,.1);root.add(pivot);wheels.push({pivot,spin,front:z<0,y:r,side:s})}
  const flames=[];
- for(const x of [-.43,.43]){const g=new THREE.ConeGeometry(.09,1.1,10,1,true);g.rotateX(Math.PI/2);g.translate(0,0,.55);const f=mesh(chassis,g,new THREE.MeshBasicMaterial({color:0x2a86ff,transparent:true,opacity:.85,blending:THREE.AdditiveBlending,depthWrite:false}),x,base+.15,back+.08);f.castShadow=false;f.visible=false;flames.push(f)}
+ for(const x of [-.43,.43]){const g=new THREE.ConeGeometry(.09,1.1,10,1,true);g.rotateX(Math.PI/2);g.translate(0,0,.55);const f=mesh(chassis,g,new THREE.MeshBasicNodeMaterial({color:0x2a86ff,transparent:true,opacity:.85,blending:THREE.AdditiveBlending,depthWrite:false}),x,base+.15,back+.08);f.castShadow=false;f.visible=false;flames.push(f)}
  const out={index,root,chassis,exterior:ext,wheels,blades,brake,reverse,head,disc,indL,indR,flames,lift,front,back,cockpit:null,own:[paint,rim,brake,reverse,head,disc,indL,indR,plate]};
  if(detail)out.cockpit=buildCockpit(chassis,paint,lift);
  return out}
@@ -105,15 +105,15 @@ function buildCockpit(chassis,paint,lift){const k=new THREE.Group();k.position.y
  box(k,1.65,.09,.5,dash,0,1.68,-.45);box(k,.56,.08,.14,dash,.38,1.04,-.62).userData.keep=true;
  for(const x of [-.62,.02,.8]){const v=mesh(k,new THREE.TorusGeometry(.055,.012,6,18),trim,x,.83,-.5);v.userData.keep=true}
  const keep=m=>(m.userData.keep=true,m);
- const screen=(w,h,pw,ph,x,y,z)=>{const c=document.createElement('canvas');c.width=pw;c.height=ph;const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;keep(mesh(k,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tx,toneMapped:false}),x,y,z,-.14));return{g:c.getContext('2d'),tx}};
+ const screen=(w,h,pw,ph,x,y,z)=>{const c=document.createElement('canvas');c.width=pw;c.height=ph;const tx=new THREE.CanvasTexture(c);tx.colorSpace=THREE.SRGBColorSpace;keep(mesh(k,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicNodeMaterial({map:tx,}),x,y,z,-.14));return{g:c.getContext('2d'),tx}};
  const cluster=screen(.4,.14,512,180,.38,.95,-.5),nav=screen(.3,.17,256,144,-.1,.93,-.49);
  const col=new THREE.Group();col.position.set(.38,.82,-.3);col.rotation.x=-.32;k.add(col);const wh=new THREE.Group();col.add(wh);
  mesh(wh,new THREE.TorusGeometry(.175,.023,10,40),M.black);box(wh,.33,.035,.025,trim,0,0,0,.01);box(wh,.035,.17,.025,trim,0,-.08,0,.01);cyl(wh,.058,.045,dash,0,0,.01,Math.PI/2);
  const glass=new THREE.Group();glass.position.set(0,1.27,-.85);glass.rotation.x=.45;k.add(glass);
  const dc=document.createElement('canvas');dc.width=512;dc.height=184;const dtex=new THREE.CanvasTexture(dc);
- const pane=mesh(glass,new THREE.PlaneGeometry(2,.72),new THREE.MeshBasicMaterial({map:dtex,transparent:true,depthWrite:false,opacity:.85}));pane.castShadow=false;pane.renderOrder=5;
+ const pane=mesh(glass,new THREE.PlaneGeometry(2,.72),new THREE.MeshBasicNodeMaterial({map:dtex,transparent:true,depthWrite:false,opacity:.85}));pane.castShadow=false;pane.renderOrder=5;
  const wipers=[-.55,.25].map(x=>{const p=new THREE.Group();p.position.set(x,-.34,.012);p.rotation.z=.04;box(p,.62,.016,.012,M.black,.31,0,0,.004);glass.add(p);return p});
- const mirrors=[[0,1.5,-.6,.34,.1,0],[1.05,1.04,-.74,.22,.13,-.25],[-1.05,1.04,-.74,.22,.13,.25]].map(([x,y,z,w,h,ry])=>{keep(box(k,w+.03,h+.03,.02,dash,x,y,z-.025));return keep(mesh(k,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:0x2a3a4c}),x,y,z,0,ry))});
+ const mirrors=[[0,1.5,-.6,.34,.1,0],[1.05,1.04,-.74,.22,.13,-.25],[-1.05,1.04,-.74,.22,.13,.25]].map(([x,y,z,w,h,ry])=>{keep(box(k,w+.03,h+.03,.02,dash,x,y,z-.025));return keep(mesh(k,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicNodeMaterial({color:0x2a3a4c}),x,y,z,0,ry))});
  bake(k);return{group:k,wheel:wh,cluster,nav,wipers,mirrors,drops:{g:dc.getContext('2d'),tx:dtex,prev:.04}}}
 export function disposeCar(c){c.root.removeFromParent();c.root.traverse(o=>{if(o.isMesh)o.geometry.dispose()});for(const m of c.own){if(m.map&&m.map.isCanvasTexture)m.map.dispose();m.dispose()}}
 

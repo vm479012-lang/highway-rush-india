@@ -1,13 +1,11 @@
 import * as THREE from 'three';
-import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
-import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
-import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
-import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {pass,mrt,Fn,uniform,vec2,vec3,mix,smoothstep,clamp,pow,dot,max,length,normalize,positionLocal,uv} from 'three/tsl';
+import {bloom} from 'three/addons/tsl/display/BloomNode.js';
 import {CARS,CLIMATES,AUTO_ORDER,GFX,BIOMES,TINTS,UPGRADES,MISSIONS,REWARDS,world,tuned,cx,camS,pumpS,nextIndex,inTunnel} from './config.js';
 import {createTextures} from './textures.js';
 import {AudioEngine} from './audio.js';
 import {initVehicleMaterials,createPlayerCar,disposeCar} from './vehicles.js';
-import {Highway,Showroom} from './environment.js';
+import {Highway,Showroom,setSun,fbmCloudT} from './environment.js';
 import {STEP,createState,stepVehicle,collide} from './physics.js';
 import {Traffic} from './trafficAI.js';
 import {Effects,Rain} from './particles.js';
@@ -16,40 +14,16 @@ import {HUD} from './hud.js';
 const KEY='highwayRushIndia.v3',NUM=['dens','sunI','sunY','hemi','exp','rain','wet','lamp'],COL=['top','hor','fog','sun'];
 const snapshot=c=>{const o={};for(const k of NUM)o[k]=c[k];for(const k of COL)o[k]=new THREE.Color(c[k]);return o};
 const day=(off=0)=>{const d=new Date();d.setDate(d.getDate()-off);return d.toDateString()};
-function load(){const d={name:'Driver',coins:2000,car:3,owned:[0,1,2,3],cfg:{},up:{},biome:0,climate:'monsoon',freeClimate:'auto',traffic:'normal',gfx:matchMedia('(pointer:coarse)').matches?'medium':'high',muted:false,vol:{master:.75,engine:.8,rain:.85,sfx:.9},cam:0,wipers:'auto',freeFuel:true,freePolice:false,best:{},xp:0,dist:0,top:0,daily:{streak:0,last:''},missions:[0,1,2].map(id=>({id,have:0,done:false})),nextMission:3};
+function load(){const d={name:'Driver',coins:2000,car:3,owned:[0,1,2,3],cfg:{},up:{},biome:0,climate:'monsoon',freeClimate:'auto',traffic:'normal',gfx:'medium',muted:false,vol:{master:.75,engine:.8,rain:.85,sfx:.9},cam:0,wipers:'auto',freeFuel:true,freePolice:false,best:{},xp:0,dist:0,top:0,daily:{streak:0,last:''},missions:[0,1,2].map(id=>({id,have:0,done:false})),nextMission:3};
  try{Object.assign(d,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){console.warn('Save ignored',e)}
  CARS.forEach((_,i)=>d.up[i]={engine:0,brakes:0,tyres:0,nitro:0,...d.up[i]});return d}
 
 class Game{
  constructor(){const s=this.save=load();world.biome=BIOMES[s.biome];this.state='cover';this.mode='rush';this.time=0;this.acc=0;this.keys={};this.touch={};this.drag=0;this.flashT=0;this.bolt=0;this.high=false;this.wiperOverride=null;this.wiperOn=false;this.wipePhase=0;
-  const R=this.renderer=new THREE.WebGLRenderer({canvas:document.getElementById('view'),antialias:true,alpha:true,powerPreference:'high-performance'});
-  R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFSoftShadowMap;R.toneMapping=THREE.ACESFilmicToneMapping;R.setClearColor(0,0);
-  this.T=createTextures();initVehicleMaterials(this.T);this.audio=new AudioEngine(s.vol);this.audio.muted=s.muted;this.audio.onThunder=()=>{this.bolt=.45};
-  this.scene=new THREE.Scene();this.scene.fog=new THREE.FogExp2(0,.004);
-  this.sky=new THREE.Mesh(new THREE.SphereGeometry(900,24,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:{a:{value:new THREE.Color()},b:{value:new THREE.Color()},f:{value:0}},
-   vertexShader:'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-   fragmentShader:`uniform vec3 a,b;uniform float f;varying vec3 d;void main(){vec3 c=mix(b,a,pow(clamp(d.y*2.,0.,1.),.7));c+=vec3(.55,.65,.9)*f*smoothstep(0.,.4,d.y)*(.6+.4*sin(d.x*9.+d.z*5.));gl_FragColor=vec4(c,1.);
-   #include <tonemapping_fragment>
-   #include <colorspace_fragment>
-   }`}));
-  this.scene.add(this.sky);
-  this.hemi=new THREE.HemisphereLight(0xffffff,0x202418,1);this.sun=new THREE.DirectionalLight(0xffffff,2);this.sun.castShadow=true;
-  Object.assign(this.sun.shadow.camera,{left:-25,right:25,top:35,bottom:-35,near:1,far:130});this.sun.shadow.bias=-.0004;this.scene.add(this.hemi,this.sun,this.sun.target);
-  const light=l=>(this.scene.add(l),l);
-  this.heads=[0,1].map(()=>{const l=light(new THREE.SpotLight(0xffffff,0,70,.36,.6,1));this.scene.add(l.target);return l});
-  const cone=new THREE.ConeGeometry(3,14,20,1,true);cone.translate(0,-7,0);cone.rotateX(Math.PI/2);
-  this.cones=[0,1].map(()=>light(new THREE.Mesh(cone,new THREE.MeshBasicMaterial({transparent:true,opacity:.03,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}))));
-  this.cop=[0xff1020,0x1050ff].map(c=>light(new THREE.PointLight(c,0,30,1)));this.tail=light(new THREE.PointLight(0xff0818,0,9,1));
-  this.road=new Highway(this.scene,this.T);this.road.setBiome(world.biome);this.traffic=new Traffic(this.scene);this.fx=new Effects(this.scene,this.T);
-  this.rig=new CameraRig();this.buildEnvMaps();
-  this.show=new Showroom(this.T);this.show.scene.environment=this.envMaps.studio;this.show.sel=s.car;
-  CARS.forEach((_,i)=>this.show.build(i,this.cfg(i)));this.show.select(s.car);this.show.angle=this.show.target;this.show.layout();
-  this.coverScene=new THREE.Scene();this.coverRain=new Rain(this.coverScene,900);this.coverCam=new THREE.PerspectiveCamera(55,1,.1,100);this.coverCam.position.set(0,6,8);this.coverCam.lookAt(0,5,-10);
-  this.mirrorRT=new THREE.WebGLRenderTarget(512,192);const mt=this.mirrorRT.texture;mt.wrapS=THREE.RepeatWrapping;mt.repeat.x=-1;mt.offset.x=1;
-  this.composer=new EffectComposer(R);this.pass=new RenderPass(this.scene,this.rig.camera);this.bloom=new UnrealBloomPass(new THREE.Vector2(256,256),.38,.35,.86);
-  this.composer.addPass(this.pass);this.composer.addPass(this.bloom);this.composer.addPass(new OutputPass());
-  this.p=createState();this.run=this.newRun();this.car=null;this.traffic.reset(30,20);
-  this.setClimate(s.climate,true);this.hud=new HUD(document.getElementById('ui'),this);this.setGfx(s.gfx);
+  const webgl=new URLSearchParams(location.search).has('webgl');
+  const R=this.renderer=new THREE.WebGPURenderer({canvas:document.getElementById('view'),antialias:true,powerPreference:'high-performance',forceWebGL:webgl,alpha:false});
+  R.shadowMap.enabled=true;R.shadowMap.type=THREE.PCFShadowMap;R.toneMapping=THREE.ACESFilmicToneMapping;R.setClearColor(0x0a0d14,1);
+  this.timer=new THREE.Timer();
   addEventListener('resize',()=>this.resize());addEventListener('keydown',e=>this.key(e,true));addEventListener('keyup',e=>this.key(e,false));
   addEventListener('blur',()=>{this.keys={};this.touch={}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&this.state==='playing')this.action('pause')});
@@ -57,12 +31,65 @@ class Game{
   view.addEventListener('pointerdown',e=>{px=x0=e.clientX});
   view.addEventListener('pointermove',e=>{if(px!==null&&this.state==='home'){this.drag=Math.max(-1.3,Math.min(1.3,this.drag-(e.clientX-px)*.006));px=e.clientX}});
   addEventListener('pointerup',e=>{if(px!==null&&this.state==='garage'&&Math.abs(e.clientX-x0)>50)this.action('step',e.clientX<x0?1:-1);px=null});
-  this.hud.show();document.getElementById('boot').remove();this.last=performance.now();R.setAnimationLoop(t=>this.frame(t))}
- buildEnvMaps(){const pm=new THREE.PMREMGenerator(this.renderer),ball=new THREE.SphereGeometry(8,8,6);this.envMaps={};
-  const bake=(bg,hor,lights,color,power)=>{const es=new THREE.Scene(),dome=new THREE.Mesh(new THREE.SphereGeometry(500,24,12),this.sky.material.clone());dome.material.uniforms.a.value.set(bg);dome.material.uniforms.b.value.set(hor);es.add(dome);
-   const mat=new THREE.MeshBasicMaterial({color:new THREE.Color(color).multiplyScalar(power)});for(let i=0;i<lights;i++){const m=new THREE.Mesh(ball,mat);m.position.set(i%2?-80:80,35,-200+i*45);es.add(m)}return pm.fromScene(es,0,1,1200).texture};
-  for(const [k,c] of Object.entries(CLIMATES))this.envMaps[k]=bake(c.top,c.hor,10,c.lamp>.5?0xffa040:0xffe2b8,c.lamp>.5?5:2);
-  this.envMaps.studio=bake(0x55565c,0x8a8780,10,0xffffff,7);pm.dispose()}
+  this.boot()}
+ async boot(){
+  try{
+   await this.renderer.init();
+   const gpu=this.renderer.backend.isWebGPUBackend?'WebGPU':'WebGL (fallback)';
+   this.T=createTextures();initVehicleMaterials(this.T);this.audio=new AudioEngine(this.save.vol);this.audio.muted=this.save.muted;this.audio.onThunder=()=>{this.bolt=.45};
+   this.scene=new THREE.Scene();this.scene.background=new THREE.Color(0x0a0d14);this.scene.fog=new THREE.FogExp2(0x0a0d14,.004);
+   /* ---------- TSL sky dome: Rayleigh scatter, sun/moon disc, Mie halo, fBM clouds ---------- */
+   this.skyU={top:uniform(new THREE.Color()),hor:uniform(new THREE.Color()),sunDir:uniform(new THREE.Vector3(0,1,0)),sunCol:uniform(new THREE.Color(0xffffff)),cloud:uniform(.3),time:uniform(0),bolt:uniform(0),moon:uniform(.4)};
+   const skyMat=this.skyMat=new THREE.MeshStandardNodeMaterial({side:THREE.BackSide,depthWrite:false,fog:false,lights:false});
+   skyMat.colorNode=Fn(()=>{const d=normalize(positionLocal),y=clamp(d.y*1.5,0,1);
+    const ray=vec3(.22,.45,1.0).mul(pow(y,3.2));
+    const base=mix(this.skyU.hor,this.skyU.top,pow(y,.75));
+    let col=mix(base,ray,clamp(y*1.2,0,1));
+    const cl=fbmCloudT(vec2(d.x*.11+this.skyU.time.mul(.008),d.z*.11)).mul(this.skyU.cloud);
+    col=mix(col,mix(this.skyU.hor,vec3(1),.25),smoothstep(.42,.72,cl));
+    const sd=dot(d,this.skyU.sunDir);
+    col=col.add(smoothstep(.9995,.99985,sd).mul(this.skyU.sunCol)).add(pow(max(sd,0),260).mul(this.skyU.sunCol).mul(.55));
+    col=col.add(smoothstep(.9993,.9997,dot(d,this.skyU.sunDir.negate())).mul(vec3(.85,.9,1.0)).mul(this.skyU.moon));
+    return col.add(this.skyU.bolt.mul(vec3(.5,.6,.9)).mul(smoothstep(0,.4,d.y)))});
+   skyMat.emissiveNode=Fn(()=>{const d=normalize(positionLocal),sd=dot(d,this.skyU.sunDir);
+    return smoothstep(.9993,.9998,sd).mul(this.skyU.sunCol).add(pow(max(sd,0),300).mul(this.skyU.sunCol).mul(.5))});
+   this.sky=new THREE.Mesh(new THREE.SphereGeometry(900,32,20),skyMat);this.sky.frustumCulled=false;this.scene.add(this.sky);
+   this.hemi=new THREE.HemisphereLight(0xffffff,0x202418,1);this.sun=new THREE.DirectionalLight(0xffffff,2);this.sun.castShadow=true;
+   Object.assign(this.sun.shadow.camera,{left:-25,right:25,top:35,bottom:-35,near:1,far:130});this.sun.shadow.camera.updateProjectionMatrix();this.sun.shadow.bias=-.0004;this.scene.add(this.hemi,this.sun,this.sun.target);
+   const light=l=>(this.scene.add(l),l);
+   this.heads=[0,1].map(()=>{const l=light(new THREE.SpotLight(0xffffff,0,70,.36,.6,1));this.scene.add(l.target);return l});
+   const cone=new THREE.ConeGeometry(3,14,20,1,true);cone.translate(0,-7,0);cone.rotateX(Math.PI/2);
+   this.cones=[0,1].map(()=>light(new THREE.Mesh(cone,new THREE.MeshBasicNodeMaterial({transparent:true,opacity:.03,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}))));
+   this.cop=[0xff1020,0x1050ff].map(c=>light(new THREE.PointLight(c,0,30,1)));this.tail=light(new THREE.PointLight(0xff0818,0,9,1));
+   this.road=new Highway(this.scene,this.T);this.road.setBiome(world.biome);this.traffic=new Traffic(this.scene);this.fx=new Effects(this.scene,this.T);
+   this.rig=new CameraRig();this.buildEnvMaps();
+   this.show=new Showroom(this.T);this.show.scene.environment=this.envMaps.studio;this.show.sel=this.save.car;
+   CARS.forEach((_,i)=>this.show.build(i,this.cfg(i)));this.show.select(this.save.car);this.show.angle=this.show.target;this.show.layout();
+   this.coverScene=new THREE.Scene();this.coverScene.background=new THREE.Color(0x05070c);this.coverRain=new Rain(this.coverScene,900);this.coverCam=new THREE.PerspectiveCamera(55,1,.1,100);this.coverCam.position.set(0,6,8);this.coverCam.lookAt(0,5,-10);
+   this.mirrorRT=new THREE.RenderTarget(512,192);const mt=this.mirrorRT.texture;mt.wrapS=THREE.RepeatWrapping;mt.repeat.x=-1;mt.offset.x=1;
+   /* ---------- RenderPipeline: MRT + bloom (High/Ultra) + TSL grade/vignette, ACES once at end ---------- */
+   this.rp=new THREE.RenderPipeline(this.renderer);
+   this.scenePass=pass(this.scene,this.rig.camera);
+   this.scenePass.setMRT(mrt({output:this.scenePass.getTextureNode('output'),emissive:this.scenePass.getTextureNode('emissive')}));
+   this.grade=Fn(([c])=>{const g=c.mul(1.05).sub(vec3(.028));const l=dot(g,vec3(.2126,.7152,.0722));return mix(vec3(l),g,1.1)});
+   this.vig=Fn(([c])=>{const d=length(uv.sub(vec2(.5)).mul(vec2(1,1.08)))*1.32;return c.mul(smoothstep(1.02,.32,d))});
+   this.setBloom(GFX[this.save.gfx].bloom);
+   this.p=createState();this.run=this.newRun();this.car=null;this.traffic.reset(30,20);
+   this.setClimate(this.save.climate,true);
+   this.hud=new HUD(document.getElementById('ui'),this);this.setGfx(this.save.gfx);
+   this.hud.show();const b=document.getElementById('boot');b.textContent=`Highway Rush India · ${gpu}`;setTimeout(()=>b.remove(),700);
+   this.last=performance.now();this.renderer.setAnimationLoop(t=>this.frame(t))}
+  catch(err){console.error(err);const b=document.getElementById('boot');if(b)b.textContent='Failed to start: '+err.message}
+ }
+ buildEnvMaps(){const pm=new THREE.PMREMGenerator(this.renderer);this.envMaps={};
+  const bake=(c,studio)=>{const es=new THREE.Scene();
+   const dome=new THREE.Mesh(new THREE.SphereGeometry(500,24,12),this.skyMat.clone());es.add(dome);
+   this.skyU.top.value.set(studio?0x55565c:c.top);this.skyU.hor.value.set(studio?0x8a8780:c.hor);this.skyU.sunCol.value.set(c.sun);
+   this.skyU.sunDir.value.set(-.3,.5,-.8).normalize();this.skyU.cloud.value=studio?1:clamp(.15+c.rain*.7,0,.95);this.skyU.moon.value=c.lamp>.5?.5:.25;
+   const rt=new THREE.CubeRenderTarget(256);const cc=new THREE.CubeCamera(1,1000,rt);es.add(cc);cc.update(this.renderer,es);this.renderer.setRenderTarget(null);
+   const pmrt=pm.fromCubemap(rt.texture);rt.dispose();return pmrt.texture};
+  for(const [k,c] of Object.entries(CLIMATES))this.envMaps[k]=bake(c,false);
+  this.envMaps.studio=bake(CLIMATES.clear,true);pm.dispose()}
  persist(){try{localStorage.setItem(KEY,JSON.stringify(this.save))}catch(e){console.warn('Save failed',e)}}
  cfg(i){return{paint:-1,rim:-1,tint:1,spoiler:1,prefix:'MH',...this.save.cfg[i]}}
  runCar(){const s=this.save;return s.owned.includes(s.car)||this.mode==='free'?s.car:s.owned[s.owned.length-1]}
@@ -75,19 +102,26 @@ class Game{
   if(this.blend<1){this.blend=Math.min(1,this.blend+dt/this.dur);const t=this.blend*this.blend*(3-2*this.blend),to=CLIMATES[this.key_];
    for(const n of NUM)this.cl[n]=this.from[n]+(to[n]-this.from[n])*t;for(const n of COL)this.cl[n].set(to[n]).lerp(this.from[n],1-t);
    if(t>=.5&&this.envKey!==this.key_){this.envKey=this.key_;this.scene.environment=this.envMaps[this.key_]}}}
+ setBloom(on){this.bloomOn=on;
+  /* Low/Medium skip MRT entirely; High/Ultra render the emissive MRT target for bloom */
+  this.scenePass.setMRT(on?mrt({output:this.scenePass.getTextureNode('output'),emissive:this.scenePass.getTextureNode('emissive')}):null);
+  const base=this.scenePass.getTextureNode('output');
+  this.rp.outputNode=this.grade(this.vig(on?base.add(bloom(this.scenePass.getTextureNode('emissive'),0.42,0.35,0.85)):base))}
  setGfx(k){const q=this.q=GFX[k];this.save.gfx=k;this.sun.shadow.mapSize.set(q.shadow,q.shadow);if(this.sun.shadow.map){this.sun.shadow.map.dispose();this.sun.shadow.map=null}
-  this.bloom.enabled=q.bloom;this.road.trees=q.trees;this.fx.rain.count=q.rain;this.resize();this.hud.fps(false);this.persist()}
- resize(){const w=innerWidth,h=innerHeight,d=this.q.dpr,dpr=d<=1?d:Math.min(devicePixelRatio||1,d);this.renderer.setPixelRatio(dpr);this.renderer.setSize(w,h,false);this.composer.setPixelRatio(dpr);this.composer.setSize(w,h);
+  this.setBloom(q.bloom);this.road.trees=q.trees;this.fx.rain.count=q.rain;this.resize();this.hud.fps(false);this.persist()}
+ resize(){const w=innerWidth,h=innerHeight,q=this.q||GFX.medium,d=q.dpr,dpr=d<=1?d:Math.min(devicePixelRatio||1,d);this.renderer.setPixelRatio(dpr);this.renderer.setSize(w,h,false);
   for(const c of [this.rig.camera,this.coverCam]){c.aspect=w/h;c.updateProjectionMatrix()}}
  newRun(){return{score:0,dist:0,combo:1,comboT:0,near:0,fines:0,stops:0,top:0,timer:45,cp:750,calm:0,bust:0,gap:0,again:0,draft:0,fuelling:false,fpsT:0,fpsN:0,fpsDone:false}}
  limit(){return Math.min(40,Math.round(this.q.traffic*(this.save.traffic==='heavy'?1:.65)))}
  start(){const s=this.save;this.commit();world.biome=BIOMES[s.biome];this.road.setBiome(world.biome);this.road.smashed=this.road.lifted=null;this.road.checkpoints=this.mode==='time';
+  /* reset objective counters on every new run / R restart */
+  this.save.missions=[0,1,2].map(id=>({id,have:0,done:false}));this.save.nextMission=3;
   const i=this.runCar();if(this.car)disposeCar(this.car);this.car=createPlayerCar(i,this.cfg(i),true);this.spec=tuned(i,s.up[i]);this.scene.add(this.car.root);
   const tint=TINTS[this.cfg(i).tint][1];for(const l of this.heads)l.color.set(tint);for(const c of this.cones)c.material.color.set(tint);
   this.p=createState();this.run=this.newRun();this.acc=0;this.flashT=0;this.lastS=this.p.s;this.wiperOverride=null;this.wasRain=false;this.state='playing';this.modal=null;
   this.setClimate(this.mode==='free'?s.freeClimate:s.climate,true);this.traffic.reset(this.p.s,this.limit());this.fx.reset();this.rig.mode=s.cam;this.rig.snap=true;this.rig.swoop=1;
   if(this.mode==='chase'){this.p.heat=3;this.p.vx=14;this.p.gear=2;this.traffic.spawnPolice(this.p,3)}
-  this.audio.init();this.audio.ignition();this.hud.modal=null;this.hud.show();this.hud.fps(false);this.renderer.compile(this.scene,this.rig.camera);
+  this.audio.init();this.audio.ignition();this.hud.modal=null;this.hud.show();this.hud.fps(false);
   this.hud.toast(this.mode==='chase'?'Wanted! Open a gap and hold it':'Keep left, overtake on the right','#ffd27a')}
  commit(){const r=this.run,s=this.save;if(!r||r.saved||!r.dist)return;r.saved=true;s.best[this.mode]=Math.max(s.best[this.mode]||0,Math.round(r.score));s.dist+=r.dist;s.xp+=Math.round(r.dist+r.score/10);s.top=Math.max(s.top,r.top);this.persist()}
  end(reason){this.state='over';this.reason=reason;this.commit();this.hud.show()}
@@ -105,7 +139,7 @@ class Game{
    case'resume':this.state='playing';h.show();return;
    case'cam':this.rig.cycle();return;
    case'wiper':this.wiperOverride=!this.wiperOn;return;
-   case'mute':s.muted=this.audio.muted=!s.muted;this.audio.setVolumes();this.persist();if(this.state!=='playing')h.show();return;
+   case'mute':s.muted=this.audio.muted=!this.audio.muted;this.audio.setVolumes();this.persist();if(this.state!=='playing')h.show();return;
    case'fpsno':h.fps(false);return;
    case'gfx':this.setGfx(v);if(this.state==='playing')return;break;
    case'defcam':s.cam=+v;break;case'wipedef':s.wipers=v;break;
@@ -144,13 +178,14 @@ class Game{
   const cs=camS(nextIndex(camS,prevS));
   if(prevS<cs&&p.s>=cs){if(kmh>=220)this.progress('camera',1);if(kmh>120&&!(this.mode==='free'&&!this.save.freePolice)){const fine=Math.min(5000,1000+Math.floor((kmh-120)/25)*1000);r.fines+=fine;this.flashT=.3;this.audio.shutter();this.hud.toast(`e-CHALLAN ₹${fine.toLocaleString('en-IN')} · ${Math.round(kmh)} km/h`,'#ff6b6b');this.wanted(p.heat+1)}}
   const atPump=Math.abs(p.s-pumpS(nextIndex(pumpS,p.s-40)))<28&&p.x<-12.8;
-  if(atPump&&kmh<150){p.fuel=Math.min(100,p.fuel+(kmh<100?160:35)*dt);p.damage=Math.max(0,p.damage-25*dt);if(!r.fuelling){r.fuelling=true;r.stops++;p.heat=0;this.traffic.clearPolice();this.audio.chime(1);this.hud.toast(kmh<100?'Refuelling · repairs · police lost':'Too fast for a full fill','#7dffb0')}}else if(!atPump)r.fuelling=false;
+  if(atPump&&kmh<150){p.fuel=Math.min(100,p.fuel+(kmh<100?160:35)*dt);if(!r.fuelling){r.fuelling=true;r.stops++;p.heat=0;this.traffic.clearPolice();this.audio.chime(1);this.hud.toast(kmh<100?'Refuelling · police lost':'Too fast for a full fill','#7dffb0')}}else if(!atPump)r.fuelling=false;
   if(p.heat>0){let near=1e9;for(const a of this.traffic.police)if(a.active)near=Math.min(near,Math.abs(a.s-p.s));r.gap=near<1e8?near:0;r.calm=near>170?r.calm+dt:0;
    if(r.calm>8){p.heat=0;this.traffic.clearPolice();r.score+=3000;this.save.coins+=800;this.hud.toast('You escaped! +3000','#7dffb0');this.audio.chime(4);r.calm=0;r.again=20}
    r.bust=near<9&&kmh<15?r.bust+dt:0;if(r.bust>3)return this.end('BUSTED')}
   else if(this.mode==='chase'){r.again-=dt;if(r.again<0){this.wanted(3);this.hud.toast('New patrol units behind you','#ff6b6b')}}
   if(this.mode==='time'){r.timer-=dt;if(p.s>=r.cp){r.cp+=750;r.timer+=18;this.hud.toast('Checkpoint +18 s','#7df');this.audio.chime(2)}if(r.timer<=0)return this.end('TIME UP')}
-  if(p.damage>=100)return this.end('CAR WRECKED');if(p.fuel<=0&&speed<.5)return this.end('OUT OF FUEL')}
+  /* unlimited health: collisions never end a run — Free Drive never stops */
+  if(this.mode!=='free'&&p.fuel<=0&&speed<.5)return this.end('OUT OF FUEL')}
  events(){const p=this.p,r=this.run,a=this.audio;
   for(const e of p.events){
    if(e==='pop')a.pop();else if(e==='shift')a.burst(500,.08,.2);else if(e==='reverse')a.tone(700,.18,.1,'sine');else if(e==='rumble'){a.thud();this.rig.shake=Math.max(this.rig.shake,.25)}
@@ -191,6 +226,9 @@ class Game{
   this.cones.forEach((m,i)=>{m.visible=lampsOn&&this.rig.mode===0;m.position.set(pose.x+(i?.62:-.62)+dx*2.2,.7,dz*2.2);m.rotation.set(-.04,-yaw,0);m.scale.z=this.high?1.8:1});
   this.tail.position.set(pose.x-dx*2.8,.6,-dz*2.8);this.tail.intensity=p.brake>.1?18:e.lamp*3;
   this.flashT-=sdt;this.bolt=Math.max(0,this.bolt-dt);
+  /* sun follows the player for the tight shadow frustum + feeds TSL uniforms */
+  const sunPos=new THREE.Vector3(pose.x-18,e.sunY,pose.s-30);this.sun.position.copy(sunPos);this.sun.target.position.set(pose.x,0,pose.s-8);
+  const sunDir=sunPos.clone().sub(this.sun.target.position).normalize();setSun(sunDir,e.sun,e.hor);
   this.road.setClimate(e);this.road.update(pose.s,time,this.traffic.list,this.flashT);this.traffic.render(pose.s,alpha,time);
   let cop=null,near=1e9;for(const a of this.traffic.police)if(a.active){const d=Math.abs(a.s-p.s);if(d<near){near=d;cop=a}}
   const red=time*5%2<1;
@@ -199,39 +237,42 @@ class Game{
    for(const a of this.traffic.list){if(!a.active||!a.root.visible)continue;const q=a.root.position;if(a.type==='police')this.fx.glow(q.x,q.z+2,red?0xff1020:0x1060ff,2.6,12);else this.fx.glow(q.x,q.z+a.len/2,a.onc?0x8899bb:0xaa0810,.9,a.onc?8:6);
      if(moving&&a.v>8&&q.z>-60&&q.z<8&&Math.random()<.25)this.fx.spray.emit(q.x+(Math.random()-.5)*a.wid,.25,q.z+a.len/2,(Math.random()-.5),1,2,.45,0x8fa4c0)}}
   if(moving){const rear=c.wb/2;for(let i=0;i<2;i++){const side=i?1:-1,x=pose.x+side*(c.hw-.2)*Math.cos(yaw)-Math.sin(yaw)*rear,z=rear*Math.cos(yaw)+side*.75*Math.sin(yaw);
+    /* skid marks / smoke / screech suppressed during drift-free service braking */
     this.fx.mark(i,x,z,(p.slip>.35||(p.brake>.9&&speed>8))&&speed>5);
     if(p.slip>.4&&Math.random()<.5)this.fx.smoke.emit(x,.2,z,Math.random()-.5,.8,1,.8,0xbbbbbb);
     if(e.wet>.3&&!tunnel&&speed>8&&Math.random()<(p.puddle?1:.45))this.fx.spray.emit(x,.2,z+.3,(Math.random()-.5)*2+side,p.puddle?2.6:1.1,3+Math.random()*3,p.puddle?.7:.35,0x9fb4d0);
     if(p.scrape>0){const sd=p.x>-6?1:-1;this.fx.sparks.emit(pose.x+sd*c.hw,.5,Math.random()*2-1,-sd*Math.random()*3,Math.random()*3,4+Math.random()*6,.35,0xffc14d)}}
-   if(p.damage>60&&Math.random()<.2)this.fx.smoke.emit(pose.x,.9,-1.6,0,1.5,2,1,0x333333)}
-  if(p.scrape>0)this.rig.shake=Math.max(this.rig.shake,p.scrape*.25);
-  this.fx.update(sdt,speed,rain,sx,sz);
+   if(p.scrape>0)this.rig.shake=Math.max(this.rig.shake,p.scrape*.25)}
+  this.fx.update(sdt,speed,rain,sx,sz,dt);
   car.exterior.visible=!cockpit;car.cockpit.group.visible=cockpit;for(const w of car.wheels)w.pivot.visible=!cockpit;
   if(cockpit){const k=car.cockpit;k.wheel.rotation.z=-p.steer*2.2;for(const w of k.wipers)w.rotation.z=wa;this.cockpit(sdt,car,speed,rain)}
   this.rig.drive(dt,p,pose,car,c,time);
-  this.sky.position.copy(this.rig.camera.position);const u=this.sky.material.uniforms;u.a.value.copy(e.top);u.b.value.copy(e.hor);u.f.value=this.bolt>.3||(this.bolt>.05&&this.bolt<.18)?.5*rain:0;
+  /* sky dome follows the camera; uniforms track the blended climate */
+  this.sky.position.copy(this.rig.camera.position);const u=this.skyU;u.top.value.copy(e.top);u.hor.value.copy(e.hor);u.sunCol.value.copy(e.sun);
+  u.sunDir.value.copy(sunDir);u.cloud.value=clamp(.15+e.rain*.7,0,.95);u.time.value=time;
+  u.bolt.value=this.bolt>.3||(this.bolt>.05&&this.bolt<.18)?.5*e.rain:0;u.moon.value=e.lamp>.5?.55:.25;
   this.tun=(this.tun??0)+((tunnel?1:0)-(this.tun??0))*Math.min(1,dt*3);const t=this.tun,dip=this.blend<1?1-.35*Math.sin(Math.PI*this.blend):1,mist=1+((world.biome.mist||1)-1);
-  this.sun.color.copy(e.sun);this.sun.intensity=e.sunI*(1-t)+u.f.value*4;this.sun.position.set(-18,e.sunY,-30);this.sun.target.position.set(0,0,-8);
+  this.sun.color.copy(e.sun);this.sun.intensity=e.sunI*(1-t)+u.bolt.value*4;
   this.hemi.intensity=e.hemi*(1-t*.7);if(tunnel)this.hemi.color.set(0xffb060);else this.hemi.color.copy(e.hor);this.scene.environmentIntensity=(1-t*.75)*dip;
   this.scene.fog.color.copy(e.fog);this.scene.fog.density=e.dens*mist*(1-t*.65);this.renderer.toneMappingExposure=e.exp;
-  const h=this.hud.el;h.flash.style.opacity=Math.max(0,this.flashT*3);h.lines.style.opacity=moving?Math.max(Math.min(.5,(speed-50)/50),p.nitroOn?.35:0,this.run.draft*.3):0;
+  const h=this.hud.el;h.flash.style.opacity=Math.max(0,this.flashT*3);
   h.danger.style.opacity=cop&&cop.s<p.s&&near<45?(1-near/45)*(.5+.4*Math.sin(time*8)):0;
   if(cockpit){const k=car.cockpit,glowing=cop&&cop.s<p.s&&near<60;
    for(const m of k.mirrors){if(this.q.mirror&&m.material.map!==this.mirrorRT.texture){m.material.map=this.mirrorRT.texture;m.material.needsUpdate=true}m.material.color.set(glowing?(red?0xff8888:0x8899ff):this.q.mirror?0xffffff:0x2a3a4c)}
    if(this.q.mirror){k.group.visible=false;this.renderer.setRenderTarget(this.mirrorRT);this.renderer.render(this.scene,this.rig.mirror);this.renderer.setRenderTarget(null);k.group.visible=true}}
   return{rain,tunnel,cockpit,siren:cop?Math.max(0,1-near/220):0,doppler:cop?1+Math.max(-.08,Math.min(.08,(cop.v-speed)/340*(cop.s<p.s?1:-1))):1}}
- frame(now){const raw=Math.max(0,(now-this.last)/1000),dt=Math.min(.05,raw);this.last=now;const st=this.state,p=this.p;
+ frame(now){this.timer.update(now);const raw=Math.max(0,(now-this.last)/1000),dt=Math.min(.05,this.timer.getDelta());this.last=now;const st=this.state,p=this.p;
   const sound={active:false,sound:'i4',rpm:900,throttle:0,speed:0,slip:0,scrape:0,rain:st==='cover'?.6:.3,wet:0,draft:0,siren:0,doppler:1,ambient:true};
   if(st==='cover'){this.time+=dt;this.coverRain.update(dt,0,1);this.renderer.setRenderTarget(null);this.renderer.render(this.coverScene,this.coverCam);this.audio.update(sound,dt);return}
   if(st==='env'){this.time+=dt;this.renderer.setRenderTarget(null);this.renderer.clear();this.audio.update(sound,dt);return}
   if(st==='home'||st==='garage'){this.time+=dt;this.show.update(dt);this.rig.showroom(dt,this.time,innerWidth,innerHeight,this.show.R,st,st==='home'?this.drag:0);
-   this.pass.scene=this.show.scene;this.renderer.toneMappingExposure=1;this.composer.render();this.audio.update(sound,dt);return}
-  this.pass.scene=this.scene;
+   this.scenePass.scene=this.show.scene;this.renderer.toneMappingExposure=1;this.rp.render();this.audio.update(sound,dt);return}
+  this.scenePass.scene=this.scene;
   if(st==='playing'){this.time+=dt;this.acc+=dt;while(this.acc>=STEP&&this.state==='playing'){this.fixed(STEP);this.acc-=STEP}this.events();
    const r=this.run;if(!r.fpsDone){r.fpsT+=raw;r.fpsN++;if(r.fpsT>=3){r.fpsDone=true;if(r.fpsN/r.fpsT<30&&this.save.gfx!=='low')this.hud.fps(true)}}}
   const live=this.state==='playing';this.climateStep(live?dt:0);
   const v=this.visuals(dt,live?this.acc/STEP:1);
   this.audio.update({active:live,ambient:false,sound:this.spec.sound,rpm:p.rpm,throttle:p.throttle,speed:Math.abs(p.vx),slip:p.slip,scrape:p.scrape,rain:live?v.rain:0,wet:v.tunnel?0:this.cl.wet,puddle:p.puddle,tunnel:v.tunnel,cockpit:v.cockpit,nitro:p.nitroOn,draft:this.run.draft,abs:p.abs,siren:v.siren,doppler:v.doppler},dt);
-  this.hud.update(live?dt:0,p,this.spec);this.composer.render()}
+  this.hud.update(live?dt:0,p,this.spec);this.rp.render()}
 }
 try{window.__hr=new Game()}catch(err){console.error(err);const b=document.getElementById('boot');if(b)b.textContent='Failed to start: '+err.message}
