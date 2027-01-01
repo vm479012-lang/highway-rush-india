@@ -12,7 +12,7 @@ export class CameraRig{
   const ox=screen==='garage'&&wide?w*.12:0,oy=wide?0:h*.1;if(ox||oy)cam.setViewOffset(w,h,ox,oy,w,h);else cam.clearViewOffset();cam.updateProjectionMatrix();this.snap=true}
  drive(dt,p,pose,car,c,time){const cam=this.camera,speed=Math.abs(p.vx),yaw=Math.atan(dcx(pose.s))+pose.psi;
   if(this.snap){this.x=pose.x;this.vx=0;this.snap=false}
-  this.vx+=((pose.x-this.x)*64-this.vx*14)*dt;this.x+=this.vx*dt;this.shake=Math.max(0,this.shake-dt*2.5);
+  this.vx+=((pose.x-this.x)*64-this.vx*16)*dt;this.x+=this.vx*dt;this.shake=Math.max(0,this.shake-dt*2.5);
   const k=this.shake*.12+(speed>50?(speed-50)*.00045:0)+(p.nitroOn?.012:0)+Math.abs(p.heave)*.1,sx=(Math.sin(time*67)+Math.sin(time*41))*k*.5,sy=Math.sin(time*53)*k*.5;
   if(this.mode===0){const d=5.4+c.len*.35+speed*.008,h=2.25+Math.max(0,car.lift)*1.4;cam.position.set(this.x-Math.sin(yaw)*d*.7+sx,h+p.pitch*7+p.heave*.3+sy,Math.cos(yaw*.7)*d);
    if(inTunnel(pose.s))cam.position.y=Math.min(cam.position.y,5);this.look.set(this.x*.6+pose.x*.4+cx(pose.s+14)-cx(pose.s)+Math.sin(pose.psi)*4,1+car.lift*.4-p.pitch*3,-14)}

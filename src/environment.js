@@ -3,12 +3,25 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {LANES,RAIL,TUNNEL_LEN,WORK_LEN,world,cx,dcx,hash,tunnelS,tollS,pumpS,camS,workS,workLane,openLane,nextIndex,leftLimit,puddle,inTunnel,rumbles,closedLane,CARS} from './config.js';
 import {signTexture} from './textures.js';
 import {createPlayerCar,disposeCar} from './vehicles.js';
+import {createWetRoad,createWater,swayMaterial} from './tsl.js';
 const std=(color,roughness=.7,metalness=0,o={})=>new THREE.MeshStandardMaterial({color,roughness,metalness,...o});
 const glow=(c,i=2)=>new THREE.MeshStandardMaterial({color:0x111111,emissive:c,emissiveIntensity:i});
 const add=(p,geo,mat,x=0,y=0,z=0,ry=0)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.rotation.y=ry;m.receiveShadow=true;p.add(m);return m};
 const bx=(p,w,h,d,mat,x,y,z)=>add(p,new THREE.BoxGeometry(w,h,d),mat,x,y,z);
 const merge=list=>mergeGeometries(list.map(g=>g.index?g.toNonIndexed():g));
 const flat=(w,d)=>{const g=new THREE.PlaneGeometry(w,d);g.rotateX(-Math.PI/2);return g};
+
+const noise=(x,z)=>{const i=Math.floor(x),j=Math.floor(z),f=x-i,g=z-j,u=f*f*(3-2*f),v=g*g*(3-2*g),h=(a,b)=>hash(a*57+b*131),m=(a,b,t)=>a+(b-a)*t;
+ return m(m(h(i,j),h(i+1,j),u),m(h(i,j+1),h(i+1,j+1),u),v)};
+function mound(seg,shape){const g=flat(2,2,seg),q=new THREE.PlaneGeometry(2,2,seg,seg);q.rotateX(-Math.PI/2);g.dispose();const p=q.attributes.position;
+ for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i);p.setY(i,shape(x,z,Math.min(1,Math.hypot(x,z))))}q.computeVertexNormals();return q}
+function mountain(snow){const g=mound(40,(x,z,r)=>{const ridge=(1-Math.abs(noise(x*3+7,z*3+3)*2-1))**2,fine=noise(x*9,z*9);return Math.pow(1-r,.8)*(.45+.42*ridge+.13*fine)-.5});
+ const p=g.attributes.position,cols=new Float32Array(p.count*3),low=new THREE.Color(snow?0x5d5c63:0x2f4c3a),high=new THREE.Color(snow?0xeef3fa:0x66705c),c=new THREE.Color();
+ for(let i=0;i<p.count;i++){const h=p.getY(i)+.5,t=snow?THREE.MathUtils.smoothstep(h+noise(p.getX(i)*12,p.getZ(i)*12)*.16,.46,.56):THREE.MathUtils.smoothstep(h,.35,.8);c.copy(low).lerp(high,t).toArray(cols,i*3)}
+ g.setAttribute('color',new THREE.BufferAttribute(cols,3));return g}
+function lumpy(detail){const g=new THREE.IcosahedronGeometry(1,detail),p=g.attributes.position;
+ for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),k=.7+.55*noise(x*1.7+z*1.1+5,y*1.7-z*.9+9)+.2*noise(x*5+z*3,y*5+z*4);p.setXYZ(i,x*k,Math.max(y*k,-.6),z*k)}
+ g.computeVertexNormals();return g}
 
 class Strip{
  constructor(scene,cross,mat,ds=4,rows=170,v=24){Object.assign(this,{cross,ds,rows,v});const n=cross.length,g=this.g=new THREE.BufferGeometry(),idx=[];
@@ -28,43 +41,30 @@ class Layer{
    D.updateMatrix();this.m.setMatrixAt(k,D.matrix)}
   this.m.instanceMatrix.needsUpdate=true}
 }
-const windU={value:0};
-function sway(m){m.onBeforeCompile=s=>{s.uniforms.uT=windU;s.vertexShader='uniform float uT;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
- float ph=instanceMatrix[3][0]+instanceMatrix[3][2];float am=length(position.xz)*.035;transformed.x+=sin(uT*1.7+ph)*am;transformed.y+=sin(uT*2.3+ph+position.x)*am*.6;`)};return m}
 function fronds(n,len,w,droop){const list=[];for(let i=0;i<n;i++){const g=new THREE.PlaneGeometry(len,w,8,1);g.translate(len/2,0,0);g.rotateX(-Math.PI/2);const p=g.attributes.position;
   for(let j=0;j<p.count;j++){const t=p.getX(j)/len;p.setY(j,p.getY(j)+Math.sin(t*2)*len*.28-t*t*len*droop)}g.rotateY(i*6.283/n+i%2*.3);g.computeVertexNormals();list.push(g)}return merge(list)}
 function cards(size,list){return merge(list.flatMap(([x,y,z,s])=>[0,1.05,2.1].map(a=>{const g=new THREE.PlaneGeometry(size*s,size*s*.8);g.rotateY(a);g.translate(x,y,z);return g})))}
 function trunk(h,r0,r1,bend){const g=new THREE.CylinderGeometry(r1,r0,h,8,8);g.translate(0,h/2,0);const p=g.attributes.position;for(let i=0;i<p.count;i++){const t=p.getY(i)/h;p.setX(i,p.getX(i)+bend*t*t)}g.computeVertexNormals();return g}
-function water(sun){return new THREE.ShaderMaterial({transparent:false,uniforms:{t:{value:0},sky:{value:new THREE.Color()},top:{value:new THREE.Color()},fog:{value:new THREE.Color()},dens:{value:.003},deep:{value:new THREE.Color(0x06313c)},glint:{value:sun}},
- vertexShader:'varying vec3 w;varying vec2 u;void main(){u=uv;vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',
- fragmentShader:`uniform float t,dens;uniform vec3 sky,top,fog,deep,glint;varying vec3 w;varying vec2 u;
- void main(){vec2 p=vec2(u.x,u.y*24.);vec2 g=vec2(0.);
- g+=vec2(cos(p.x*.45+t*1.4),cos(p.y*.31+t))*.09;g+=vec2(cos((p.x+p.y)*.9-t*2.1))*.06;g+=vec2(cos(p.x*2.3+p.y*1.1+t*3.),cos(p.y*2.7-p.x+t*2.4))*.045;
- vec3 n=normalize(vec3(-g.x,1.,-g.y)),v=normalize(cameraPosition-w);float f=.03+.97*pow(1.-max(dot(n,v),0.),5.);
- vec3 rf=reflect(-v,n),col=mix(deep,mix(sky,top,clamp(rf.y*2.,0.,1.)),clamp(f+.15,0.,1.));
- col+=glint*pow(max(dot(rf,normalize(vec3(-.3,.25,-.9))),0.),90.)*1.5;
- float foam=smoothstep(7.,0.,u.x)*smoothstep(.55,1.,sin(u.x*1.6+t*2.+sin(p.y*.4)*2.));col=mix(col,vec3(.85,.9,.92),foam*.8);
- float fz=1.-exp(-pow(length(cameraPosition-w)*dens*.6,2.));gl_FragColor=vec4(mix(col,fog,fz),1.);
- #include <tonemapping_fragment>
- #include <colorspace_fragment>
- }`})}
+
 
 export class Highway{
- constructor(scene,T){this.scene=scene;this.trees=1;this.bumps=[];const is=k=>b=>!!b[k],veg=(...v)=>b=>v.includes(b.veg),all=()=>true;
-  this.roadMat=std(0xffffff,.8,.08,{map:T.road.map,normalMap:T.road.normal,roughnessMap:T.road.rough});
+ constructor(scene,T){this.scene=scene;this.trees=1;this.bumps=[];this.time=0;const is=k=>b=>!!b[k],veg=(...v)=>b=>v.includes(b.veg),all=()=>true;
+  this.wet=createWetRoad({color:0xffffff,roughness:.8,metalness:.08,map:T.road.map,normalMap:T.road.normal,roughnessMap:T.road.rough});this.roadMat=this.wet.material;
   const conc=std(0xb4b4ac,.82,0,{map:T.concrete.map,normalMap:T.concrete.normal}),steel=std(0x9a9088,.45,.75,{map:T.concrete.map}),dark=std(0x16181c,.6,.4),
    ground=this.groundMat=std(0xffffff,1,0,{map:T.ground.map,normalMap:T.ground.normal}),should=this.shoulderMat=std(0xffffff,1,0,{map:T.ground.map,normalMap:T.ground.normal}),
    rock=this.rockMat=std(0xffffff,.95,0,{map:T.rock.map,normalMap:T.rock.normal,flatShading:true});
   const strip=(...a)=>new Strip(scene,...a);
   this.strips=[strip([[-12.3,0,0],[-.3,0,1]],this.roadMat),strip([[.3,0,1],[12.3,0,0]],this.roadMat),strip([[-13.4,-.05,0],[-12.3,-.004,.3]],should),strip([[12.3,-.004,0],[13.4,-.05,.3]],should),strip([[-.3,-.004,0],[.3,-.004,.2]],conc)];
   this.left=strip([[-90,-.25,0],[-13.4,-.08,9]],ground);this.right=strip([[13.4,-.1,0],[13.6,-.3,.3],[22,-.35,1],[120,-.4,12]],ground);
-  this.waterMat=water(new THREE.Color(0xffd8a0));
-  this.seaR=strip([[15,-1,0],[60,-1,45],[420,-1,405]],this.waterMat,4,170,24);this.seaL=strip([[-420,-1,405],[-60,-1,45],[-15,-1,0]],this.waterMat,4,170,24);
+  this.water=createWater(new THREE.Color(0xffd8a0));
+  this.seaR=strip([[15,-1,0],[60,-1,45],[420,-1,405]],this.water.material,4,170,24);this.seaL=strip([[-420,-1,405],[-60,-1,45],[-15,-1,0]],this.water.material,4,170,24);
   this.apron=new Strip(scene,[[-24,.008,0],[-12.3,.008,.9]],conc,3,50,12);
   const arch=[];for(let j=0;j<=20;j++){const a=Math.PI*(1-j/20);arch.push([Math.cos(a)*14,Math.max(0,Math.sin(a))**.6*8.2,j/3])}
   this.tunnel=new Strip(scene,arch,std(0x8a8378,.9,0,{map:T.concrete.map,normalMap:T.concrete.normal,side:THREE.DoubleSide,emissive:0x2a1704}),5,120,12);
   const L=(geo,mat,n,sp,show,fn)=>new Layer(scene,geo,mat,n,sp,show,fn),open=s=>!inTunnel(s)&&leftLimit(s)>-RAIL-1,side=i=>i&1?1:-1,keep=i=>hash(i+11)<=this.trees;
-  const hz=std(0xffffff,.8,0,{map:T.hazard});
+  const hz=std(0xffffff,.8,0,{map:T.hazard}),rockA=lumpy(3),rockB=lumpy(2);
+  const peak=(i,s,o)=>{o.lat=side(i)*(120+hash(i)*70);o.sx=o.sz=48+hash(i+4)*38;o.sy=45+hash(i+9)*55;o.y=o.sy/2-22;o.ry=hash(i+6)*6;return true};
+  const peakMat=std(0xffffff,1,0,{vertexColors:true});
   this.layers=[
    L(new THREE.BoxGeometry(.7,.95,3.96),[hz,hz,conc,conc,conc,conc],130,4,all,()=>{O.y=.45;return true}),
    L(new THREE.BoxGeometry(.09,.32,4.02),steel,340,2,all,(i,s,o)=>{const d=side(i);o.ds=d<0?0:-2;o.lat=d*(RAIL+.14);o.y=.66;return d>0||leftLimit(s)>-RAIL-.1}),
@@ -77,18 +77,18 @@ export class Highway{
    L(new THREE.BoxGeometry(.75,.12,.4),this.lampMat=glow(0xffa630,3),24,30,all,(i,s,o)=>{o.lat=side(i)*10.6;o.y=7.9;return open(s)}),
    L(new THREE.BoxGeometry(.2,.3,1.6),glow(0xffa232,2.4),140,6,is('tunnel'),(i,s,o)=>{o.lat=side(i)*12.7;o.y=4.5;return inTunnel(s)}),
    L(new THREE.CylinderGeometry(1.1,1.4,22,10),conc,24,30,is('viaduct'),(i,s,o)=>{o.lat=i&1?10.5:-10.5;o.y=-11.6;return true}),
-   L(new THREE.IcosahedronGeometry(1,1),rock,90,8,is('cliff'),(i,s,o)=>{if(!open(s)||!open(s+40)||!open(s-40)||hash(i)>.88)return false;o.sx=6+hash(i+1)*7;o.sy=(world.biome.sea?3:7)+hash(i+2)*(world.biome.sea?5:16);o.sz=8;o.lat=-20-o.sx-hash(i+3)*5;o.y=o.sy*.3;o.ry=hash(i)*6;return true}),
-   L(new THREE.IcosahedronGeometry(1,0),rock,70,10,b=>b.boulders||b.veg==='rock'||b.dunes,(i,s,o)=>{if(!open(s)||hash(i)>.55)return false;const far=world.biome.dunes?.4:1;o.lat=side(i)*(18+hash(i+2)*40);o.sx=(1+hash(i+3)*6)*far;o.sy=(1+hash(i+5)*5)*far;o.sz=3*far;o.y=o.sy*.3+(o.lat>0?world.biome.drop*.9:0);o.ry=i;return true}),
-   L(new THREE.SphereGeometry(1,20,10),std(0xc8985a,1,0,{map:T.ground.map}),36,26,is('dunes'),(i,s,o)=>{o.lat=side(i)*(55+hash(i)*50);o.sx=28+hash(i+1)*20;o.sy=4+hash(i+2)*11;o.sz=34;o.y=-1;o.ry=hash(i)*3;return true}),
-   L(new THREE.ConeGeometry(1,1,7),this.peakMat=std(0x3c5a48,1,0,{flatShading:true}),40,24,is('peaks'),(i,s,o)=>{o.lat=side(i)*(120+hash(i)*70);o.sx=o.sz=42+hash(i+4)*35;o.sy=45+hash(i+9)*55;o.y=o.sy/2-22;return true}),
-   L(new THREE.ConeGeometry(.32,.32,7),std(0xf0f5fa,.6,0,{flatShading:true}),40,24,is('snow'),(i,s,o)=>{const h=45+hash(i+9)*55;o.lat=side(i)*(120+hash(i)*70);o.sx=o.sz=42+hash(i+4)*35;o.sy=h;o.y=h*.84-22+.3;return true}),
-   L(trunk(7,.3,.16,1.6),std(0x6d5940,.95),90,7,veg('palm'),(i,s,o)=>this.tree(i,s,o,.65)),
-   L(fronds(9,3.8,1.25,.5),sway(std(0xffffff,.8,0,{map:T.frond,alphaTest:.35,side:THREE.DoubleSide})),90,7,veg('palm'),(i,s,o)=>{const ok=this.tree(i,s,o,.65);o.y+=7*o.sy;o.lat+=1.6*o.sx*Math.cos(o.ry);o.ds=1.6*o.sx*Math.sin(o.ry);return ok}),
-   L(fronds(7,2.6,1.1,.55),sway(std(0xffffff,.6,0,{map:T.banana,alphaTest:.35,side:THREE.DoubleSide})),60,9,is('banana'),(i,s,o)=>{if(!open(s)||!keep(i))return false;o.lat=side(i)*(14.6+hash(i+4)*1.6);o.y=1.2;o.ry=i;return true}),
-   L(merge([trunk(5,.9,.6,0),...[0,1,2,3,4].map(k=>{const g=trunk(4.5,.14,.09,0);g.translate(Math.cos(k*1.25)*1.5,0,Math.sin(k*1.25)*1.5);return g})]),std(0x5a4a38,1),24,26,veg('banyan'),(i,s,o)=>this.tree(i,s,o,0)),
-   L(cards(8,[[0,6.5,0,1],[3,5.8,1,.8],[-3,5.6,-1,.8]]),sway(std(0xffffff,.9,0,{map:T.leaves,alphaTest:.45,side:THREE.DoubleSide})),24,26,veg('banyan'),(i,s,o)=>this.tree(i,s,o,0)),
-   L(cards(5,[[0,2.4,0,1],[1,3.6,.5,.7]]),sway(std(0xffffff,.9,0,{map:T.leaves,alphaTest:.45,side:THREE.DoubleSide})),220,3.2,b=>['leaf','palm','banyan'].includes(b.veg),(i,s,o)=>{if(!open(s)||!keep(i))return false;const l=hash(i+5)>.45;o.lat=l?-16-hash(i)*14:17+hash(i)*22;o.sx=o.sy=o.sz=.6+hash(i+2)*.8;o.y=l?0:world.biome.drop*.8;o.ry=i;return !(world.biome.sea&&o.lat>0)}),
-   L(new THREE.IcosahedronGeometry(1,1),std(0x8fbf7a,.9,0,{map:T.tea,flatShading:true}),300,1.4,is('tea'),(i,s,o)=>{if(!open(s))return false;const row=((i%5)+5)%5,l=i%2===0;o.lat=(l?-1:1)*(15+row*2.6);o.y=l?.3+row*.7:-row*1.4;o.sx=1.2;o.sy=.75;o.sz=1.1;return true}),
+   L(rockA,rock,90,8,is('cliff'),(i,s,o)=>{if(!open(s)||!open(s+40)||!open(s-40)||hash(i)>.88)return false;o.sx=6+hash(i+1)*7;o.sy=(world.biome.sea?3:7)+hash(i+2)*(world.biome.sea?5:16);o.sz=8;o.lat=-20-o.sx-hash(i+3)*5;o.y=o.sy*.3;o.ry=hash(i)*6;return true}),
+   L(rockB,rock,70,10,b=>b.boulders||b.veg==='rock'||b.dunes,(i,s,o)=>{if(!open(s)||hash(i)>.55)return false;const far=world.biome.dunes?.4:1;o.lat=side(i)*(18+hash(i+2)*40);o.sx=(1+hash(i+3)*6)*far;o.sy=(1+hash(i+5)*5)*far;o.sz=3*far;o.y=o.sy*.3+(o.lat>0?world.biome.drop*.9:0);o.ry=i;return true}),
+   L(mound(28,(x,z,r)=>(1-r*r)**2*(.86+.14*Math.sin(x*9+z*4+noise(x*3,z*3)*4))),std(0xc8985a,1,0,{map:T.ground.map}),36,26,is('dunes'),(i,s,o)=>{o.lat=side(i)*(55+hash(i)*50);o.sx=28+hash(i+1)*20;o.sy=4+hash(i+2)*11;o.sz=34;o.y=-1;o.ry=hash(i)*3;return true}),
+   L(mountain(false),peakMat,40,24,b=>b.peaks&&!b.snow,peak),
+   L(mountain(true),peakMat,40,24,is('snow'),peak),
+   L(trunk(7,.3,.16,1.6),std(0x6d5940,.95),90,7,veg('palm'),(i,s,o)=>this.tree(i,s,o)),
+   L(fronds(11,3.8,1.25,.5),swayMaterial({color:0xffffff,roughness:.8,map:T.frond,alphaTest:.35,side:THREE.DoubleSide}),90,7,veg('palm'),(i,s,o)=>{const ok=this.tree(i,s,o);o.y+=7*o.sy;o.lat+=1.6*o.sx*Math.cos(o.ry);o.ds=1.6*o.sx*Math.sin(o.ry);return ok}),
+   L(fronds(7,2.6,1.1,.55),swayMaterial({color:0xffffff,roughness:.6,map:T.banana,alphaTest:.35,side:THREE.DoubleSide}),60,9,is('banana'),(i,s,o)=>{if(!open(s)||!keep(i))return false;o.lat=side(i)*(14.6+hash(i+4)*1.6);o.y=1.2;o.ry=i;return true}),
+   L(merge([trunk(5,.9,.6,0),...[0,1,2,3,4].map(k=>{const g=trunk(4.5,.14,.09,0);g.translate(Math.cos(k*1.25)*1.5,0,Math.sin(k*1.25)*1.5);return g})]),std(0x5a4a38,1),24,26,veg('banyan'),(i,s,o)=>this.tree(i,s,o)),
+   L(cards(5,[[0,6.5,0,1],[3,5.8,1,.8],[-3,5.6,-1,.8],[1,7.6,-2,.7],[-1.5,7.2,2,.75]]),swayMaterial({color:0xffffff,roughness:.9,map:T.leaves,alphaTest:.45,side:THREE.DoubleSide}),24,26,veg('banyan'),(i,s,o)=>this.tree(i,s,o)),
+   L(cards(3.4,[[0,2,0,1],[1,3.2,.5,.8],[-1.1,2.8,-.4,.75],[.2,4.1,-.2,.6]]),swayMaterial({color:0xffffff,roughness:.9,map:T.leaves,alphaTest:.45,side:THREE.DoubleSide}),220,3.2,b=>['leaf','palm','banyan'].includes(b.veg),(i,s,o)=>{if(!open(s)||!keep(i))return false;const l=hash(i+5)>.45;o.lat=l?-16-hash(i)*14:17+hash(i)*22;o.sx=o.sy=o.sz=.6+hash(i+2)*.8;o.y=l?-.3:world.biome.drop*.8-.3;o.ry=i;return !(world.biome.sea&&o.lat>0)}),
+   L(rockB,std(0x8fbf7a,.9,0,{map:T.tea,flatShading:true}),300,1.4,is('tea'),(i,s,o)=>{if(!open(s))return false;const row=((i%5)+5)%5,l=i%2===0;o.lat=(l?-1:1)*(15+row*2.6);o.y=l?.3+row*.7:-row*1.4;o.sx=1.2;o.sy=.75;o.sz=1.1;return true}),
    L(cards(1.6,[[0,.6,0,1]]),std(0x9a8a54,1,0,{map:T.leaves,alphaTest:.5,side:THREE.DoubleSide}),110,4,veg('scrub','palm','rock'),(i,s,o)=>{if(!open(s)||hash(i)>.5)return false;o.lat=side(i)*(14+hash(i+3)*8);o.sx=o.sy=o.sz=.5+hash(i+8);return !(world.biome.sea&&o.lat>0)}),
    L(flat(17,11),std(0xc9d23c,1,0,{map:T.ground.map}),30,12,is('fields'),(i,s,o)=>{o.lat=side(i)*(26+(i%3?0:18));o.y=.02;return open(s)&&i%4<2}),
    L(flat(17,11),std(0x4fae3a,1,0,{map:T.ground.map}),30,12,is('fields'),(i,s,o)=>{o.lat=side(i)*(26+(i%3?18:0));o.y=.03;return open(s)&&i%4>=2}),
@@ -99,18 +99,16 @@ export class Highway{
    L(merge([(()=>{const g=new THREE.BoxGeometry(44,1.2,9);g.translate(0,9.8,0);return g})(),...[-17,17].map(x=>{const g=new THREE.BoxGeometry(1.6,20,2);g.translate(x,0,0);return g})]),conc,4,220,is('city'),(i,s,o)=>open(s)),
    L(merge([...[-13.6,13.6].map(x=>{const g=new THREE.BoxGeometry(1.2,52,1.6);g.translate(x,16,0);return g}),...[-13.6,13.6].flatMap(x=>[1,2,3,4,5].flatMap(k=>[-1,1].map(d=>{const len=Math.hypot(k*16,38-k*2),g=new THREE.CylinderGeometry(.07,.07,len,5);g.rotateX(d*Math.atan2(k*16,38-k*2));g.translate(x,(38-k*2)/2+1,d*k*8);return g})))]),std(0xe8eef4,.5,.3,{emissive:0x22344a}),4,220,is('cables'),()=>true),
    L(new THREE.BoxGeometry(24,.015,.35),std(0x22252a,.3,.9),14,24,b=>b.viaduct,()=>{O.y=.012;return true}),
-   L(this.flagGeo(),new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:1}),8,70,is('flags'),(i,s,o)=>{o.y=7.2+Math.sin(i+windU.value*2)*.08;return open(s)}),
+   L(this.flagGeo(),new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:1}),8,70,is('flags'),(i,s,o)=>{o.y=7.2+Math.sin(i+this.time*2)*.08;return open(s)}),
    L(new THREE.ConeGeometry(.28,.85,8),std(0xff5a12,.5,0,{emissive:0x551500}),80,4,all,(i,s,o)=>{const lane=closedLane(s,48);if(lane<0)return false;const a=workS(nextIndex(workS,s-WORK_LEN)),t=Math.min(1,(s-a+48)/48),d=lane?1:-1;o.lat=LANES[lane]-d*1.75+d*3.4*(1-t);o.y=.42;return true}),
    L(new THREE.BoxGeometry(10.8,.08,.5),std(0xe0b01c,.6),24,5,all,(i,s,o)=>{o.lat=LANES[1];o.y=.035;return this.bumps.some(r=>Math.abs(r-s)<2.5)})];
   const disc=new THREE.CircleGeometry(1,22);disc.rotateX(-Math.PI/2);
-  this.puddleMat=std(0x0c1118,.04,.6,{transparent:true,opacity:0,depthWrite:false});
-  this.layers.push(L(disc,this.puddleMat,24,29,all,(i,s,o)=>{const p=puddle(i);o.ds=p.s-s;o.lat=p.x;o.y=.012;o.sx=p.rx;o.sz=p.rz;return !inTunnel(p.s)}),
-   L(disc,new THREE.MeshStandardMaterial({color:0x050506,transparent:true,opacity:.45,roughness:.2,depthWrite:false}),40,3,all,(i,s,o)=>{const t=tollS(nextIndex(tollS,s-40)),p=pumpS(nextIndex(pumpS,s-40));if(Math.abs(s-t)>45&&Math.abs(s-p)>35)return false;o.lat=LANES[((i%3)+3)%3]+hash(i)-.5;o.y=.014;o.sx=.2+hash(i+1)*.5;o.sz=.4+hash(i+2);return true}));
+  this.layers.push(L(disc,new THREE.MeshStandardMaterial({color:0x050506,transparent:true,opacity:.45,roughness:.2,depthWrite:false}),40,3,all,(i,s,o)=>{const t=tollS(nextIndex(tollS,s-40)),p=pumpS(nextIndex(pumpS,s-40));if(Math.abs(s-t)>45&&Math.abs(s-p)>35)return false;o.lat=LANES[((i%3)+3)%3]+hash(i)-.5;o.y=.014;o.sx=.2+hash(i+1)*.5;o.sz=.4+hash(i+2);return true}));
   this.lampGlowMat=new THREE.MeshBasicMaterial({map:T.glow,color:0xff8c1a,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false});
   this.layers.push(L(flat(1,1),this.lampGlowMat,24,30,all,(i,s,o)=>{o.lat=side(i)*8;o.y=.03;o.sx=2.4;o.sz=17;return !inTunnel(s)}));
   this.features(T,conc,steel,dark)}
  flagGeo(){const list=[],cols=[0x2456c8,0xf2f2f2,0xc8242c,0x1f9a4a,0xf2c21a];for(let k=0;k<30;k++){const g=new THREE.PlaneGeometry(.65,.5).toNonIndexed(),x=-14+k*.97;g.translate(x,-Math.cos(x/14*1.57)*1.1,0);const c=new THREE.Color(cols[k%5]),a=[];for(let i=0;i<g.attributes.position.count;i++)a.push(c.r,c.g,c.b);g.setAttribute('color',new THREE.Float32BufferAttribute(a,3));list.push(g)}return mergeGeometries(list)}
- tree(i,s,o){if(inTunnel(s)||leftLimit(s)<-RAIL-1||hash(i+11)>this.trees)return false;const d=i&1?1:-1;o.lat=d*(d<0?15.5:17)+d*hash(i+1)*6;o.y=d>0?world.biome.drop*.6:0;o.ry=hash(i)*6.3;o.sx=o.sy=o.sz=.8+hash(i+2)*.45;return !(world.biome.sea&&d>0&&!world.biome.viaduct&&hash(i)>.35)}
+ tree(i,s,o){if(inTunnel(s)||leftLimit(s)<-RAIL-1||hash(i+11)>this.trees)return false;const d=i&1?1:-1;o.lat=d*(d<0?15.5:17)+d*hash(i+1)*6;o.y=(d>0?world.biome.drop*.6:0)-.4;o.ry=hash(i)*6.3;o.sx=o.sy=o.sz=.8+hash(i+2)*.45;return !(world.biome.sea&&d>0&&!world.biome.viaduct&&hash(i)>.35)}
  features(T,conc,steel,dark){const S=this.scene,group=()=>{const g=new THREE.Group();S.add(g);return g};
   const sign=(p,lines,w,h,x,y,z,bg)=>add(p,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:signTexture(lines,bg,512,Math.round(512*h/w))}),x,y,z);
   const red=std(0xc41f24,.5),yellow=std(0xf2c21a,.5),white=std(0xeeeeee,.6);
@@ -134,22 +132,24 @@ export class Highway{
   this.portalA=portals();sign(this.portalA,['GHAT TUNNEL'],9,1.3,0,10,.1);this.portalB=portals();
   this.glare=add(this.portalB,new THREE.PlaneGeometry(24,11),new THREE.MeshBasicMaterial({map:T.glow,color:0xfff4dc,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,fog:false}),0,3,-1);
   const falls=this.falls=group();this.fallTex=T.water;const wm=new THREE.MeshBasicMaterial({map:T.water,transparent:true,depthWrite:false,color:0xd6eaf2,side:THREE.DoubleSide});
-  bx(falls,6,40,46,this.rockMat,-41,14,0);
-  for(const z of [-9,8]){add(falls,new THREE.PlaneGeometry(5,34),wm,-37.8,16,z,Math.PI/2);for(let i=0;i<7;i++){const m=new THREE.Sprite(new THREE.SpriteMaterial({map:T.glow,color:0xd8e8ee,transparent:true,opacity:.22,depthWrite:false}));m.position.set(-35+hash(i)*5,1+hash(i+2)*3,z+(hash(i+4)-.5)*9);m.scale.setScalar(6+hash(i)*5);falls.add(m)}}
+  add(falls,lumpy(4),this.rockMat,-46,8,0).scale.set(8,24,24);
+  for(const z of [-9,8]){add(falls,new THREE.PlaneGeometry(5,34),wm,-36,16,z,Math.PI/2);for(let i=0;i<7;i++){const m=new THREE.Sprite(new THREE.SpriteMaterial({map:T.glow,color:0xd8e8ee,transparent:true,opacity:.22,depthWrite:false}));m.position.set(-34+hash(i)*5,1+hash(i+2)*3,z+(hash(i+4)-.5)*9);m.scale.setScalar(6+hash(i)*5);falls.add(m)}}
   this.mists=falls.children.filter(c=>c.isSprite);
   const dh=this.dhaba=group();bx(dh,6,2.8,9,std(0xb9552d,.9,0,{map:T.concrete.map}),-22,1.4,0);bx(dh,8,.14,11,std(0x55707e,.55,.6,{map:T.concrete.map}),-21,3.1,0);bx(dh,.05,1.1,5,glow(0xffbe6a,1),-18.95,1.5,0);sign(dh,['चाय • DHABA'],5,1,-19,3.8,5.6,'#a3201c');
   for(const z of [-3,2,4]){bx(dh,.45,.5,1.4,std(0x6a4a2a,1),-17.6,.4,z);add(dh,new THREE.SphereGeometry(.09,8,6),glow(0xffc060,4),-18,2.8,z)}}
  setBiome(b){world.biome=b;for(const l of this.layers)l.m.visible=!!l.show(b);
-  this.groundMat.color.set(b.ground);this.shoulderMat.color.set(b.shoulder);this.rockMat.color.set(b.snow?0xb8a894:b.sea?0xb89c7c:b.boulders||b.dunes?0xc0a692:0x8a9678);this.peakMat.color.set(b.snow?0x6b6a70:0x3c5a48);
+  this.groundMat.color.set(b.ground);this.shoulderMat.color.set(b.shoulder);this.rockMat.color.set(b.snow?0xb8a894:b.sea?0xb89c7c:b.boulders||b.dunes?0xc0a692:0x8a9678);
   this.right.cross=[[13.4,-.1,0],[13.6,b.drop*.15-.2,.3],[22,b.drop*.75-.2,1],[120,b.drop-.3,12]];
   this.right.mesh.visible=!b.sea;this.left.mesh.visible=!b.both;this.seaR.mesh.visible=!!(b.sea||b.backwater);this.seaL.mesh.visible=!!(b.both||b.backwater);
   const h=b.backwater?-.2:b.drop+.5;for(const q of this.seaR.cross)q[1]=h;for(const q of this.seaL.cross)q[1]=h;
   const edge=b.backwater?24:15;this.seaR.cross[0][0]=edge;this.seaL.cross[2][0]=-edge;
   if(b.backwater){this.right.cross=[[13.4,-.1,0],[13.6,-.12,.3],[22,-.15,1],[25,-.8,3]];this.left.cross=[[-25,-.8,0],[-13.4,-.08,2]]}else this.left.cross=[[-90,-.25,0],[-13.4,-.08,9]]}
- setClimate(c){this.roadMat.roughness=1-c.wet*.3;this.puddleMat.opacity=c.wet*.75;this.lampGlowMat.opacity=c.wet*c.lamp*.55;this.lampMat.emissiveIntensity=3*c.lamp;
-  const u=this.waterMat.uniforms;u.sky.value.copy(c.hor);u.top.value.copy(c.top);u.fog.value.copy(c.fog);u.dens.value=c.dens;u.glint.value.copy(c.sun).multiplyScalar(c.sunI*.35)}
+ setClimate(c){this.wet.wetness.value=c.wet;this.roadMat.roughness=1-c.wet*.3;this.lampGlowMat.opacity=c.wet*c.lamp*.55;this.lampMat.emissiveIntensity=3*c.lamp;
+  const u=this.water;u.sky.value.copy(c.hor);u.top.value.copy(c.top);u.glint.value.copy(c.sun).multiplyScalar(c.sunI*.35)}
  put(g,s,ps,vis=true){const d=s-ps;g.visible=vis&&d>-60&&d<560;g.position.set(cx(s)-cx(ps),0,ps-s);g.rotation.y=-Math.atan(dcx(s))}
- update(ps,time,agents,flashT){const b=world.biome;windU.value=time;this.waterMat.uniforms.t.value=time;this.bumps=rumbles(ps-60);
+ update(ps,time,agents,flashT){const b=world.biome;this.time=time;this.bumps=rumbles(ps-60);
+  const first=Math.floor((ps-30)/29);this.wet.scroll.value=ps%5000;
+  this.wet.puddles.forEach((v,k)=>{const i=first+k,p=i>=0?puddle(i):null;if(p&&!inTunnel(p.s))v.set(cx(p.s)-cx(ps)+p.x,ps-p.s,p.rx,p.rz);else v.set(0,1e5,1,1)});
   for(const s of this.strips)s.update(ps);for(const s of [this.left,this.right,this.seaL,this.seaR])if(s.mesh.visible)s.update(ps);
   const pa=pumpS(nextIndex(pumpS,ps-90));this.apron.update(ps,pa-75,pa+70);this.apron.mesh.visible=pa-ps<560;
   const tk=Math.max(0,Math.ceil((ps-60-TUNNEL_LEN-1250)/3000)),ta=tunnelS(tk),tv=!!b.tunnel&&ta-ps<520;
@@ -164,6 +164,7 @@ export class Highway{
   const fs=Math.floor((ps+700)/950)*950-120;this.put(this.falls,fs,ps,!!b.falls&&!inTunnel(fs)&&!inTunnel(fs-30)&&!inTunnel(fs+30)&&leftLimit(fs)>-RAIL-1);this.fallTex.offset.y=(time*.6)%1;this.mists.forEach((m,i)=>m.material.opacity=.16+.08*Math.sin(time*.8+i));
   const ds=Math.floor((ps+800)/850)*850+300;this.put(this.dhaba,ds,ps,!!b.dhaba&&leftLimit(ds)>-RAIL-1)}
 }
+
 
 export class Showroom{
  constructor(T){const sc=this.scene=new THREE.Scene();sc.background=new THREE.Color(0x0b0d11);this.R=11.5;this.cars=[];this.angle=0;this.target=0;this.vel=0;this.sel=0;

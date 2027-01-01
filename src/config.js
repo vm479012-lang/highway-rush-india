@@ -8,7 +8,7 @@ export const CLIMATES={
 export const AUTO_ORDER=['golden','monsoon','fog','clear'];
 export const GFX={
  low:{dpr:.85,shadow:512,bloom:false,rain:700,traffic:18,trees:.45,mirror:false},
- medium:{dpr:1,shadow:1024,bloom:false,rain:1400,traffic:26,trees:.7,mirror:true},
+ medium:{dpr:1.25,shadow:1024,bloom:false,rain:1400,traffic:26,trees:.7,mirror:true},
  high:{dpr:1.5,shadow:2048,bloom:true,rain:2400,traffic:32,trees:.85,mirror:true},
  ultra:{dpr:2,shadow:2048,bloom:true,rain:3600,traffic:40,trees:1,mirror:true}
 };
@@ -63,6 +63,7 @@ export function tuned(i,up){const c=CARS[i],s=STYLES[c.style],tall=s[7]>1.6;retu
  red:{i4:7000,v8:6400,v10:8500,flat:8800,ev:12000}[c.sound],gears:c.sound==='ev'?[1.6]:[3.5,2.25,1.57,1.2,.95,.78],burn:tall?1.1:.95}}
 export const REWARDS=[500,700,900,1200,1500,2000,4000];
 export const MISSIONS=[['toll','Pass 2 clean FASTag lanes',2,900],['combo','Chain a 4× near-miss',4,1200],['camera','Hit 220 km/h past a camera',1,1500],['pass','Overtake 25 vehicles',25,1000],['draft','Draft a lorry or bus for 8 s',8,800],['near','Make 10 near misses',10,1100],['dist','Drive 5 km',5000,1000]];
+
 
 export const world={biome:BIOMES[0]};
 export const LANES=[-9.25,-5.75,-2.25],ONCOMING=[2.25,5.75,9.25],RAIL=12.5,MEDIAN=.55,TUNNEL_LEN=500,WORK_LEN=170;
